@@ -1,0 +1,40 @@
+# Goes to .github/workflows/daily.yml in the public repository. It holds no key: it reads one public address and writes to its
+# own repository. When it fails, GitHub emails whoever last changed this file.
+name: Daily copy
+on:
+  schedule:
+    - cron: "17 3 * * *" # 6:17 in Nairobi: today's copy, and its stamp
+    - cron: "17 15 * * *" # 18:17: the Bitcoin proof for copies still waiting for one
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency: daily-copy
+jobs:
+  copy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: python3 -m pip install --quiet opentimestamps-client==0.8.0
+      - name: Copy, check and write
+        run: node daily.mjs
+      - name: Stamp what has no stamp, and finish the ones that wait
+        run: |
+          shopt -s globstar nullglob
+          for f in copies/**/*.jsonl; do
+            [ -f "$f.ots" ] || ots stamp "$f"
+          done
+          for p in copies/**/*.ots; do
+            ots upgrade "$p" || echo "$p still waits for Bitcoin."
+          done
+          rm -f copies/**/*.bak
+      - name: Save
+        run: |
+          git config user.name "Afriledger"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add copies latest.jsonl
+          git diff --cached --quiet || git commit -m "Copy for $(date -u +%F)"
+          git push
